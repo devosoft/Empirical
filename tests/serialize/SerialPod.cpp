@@ -723,3 +723,51 @@ TEST_CASE("Test SerialPod with custom linked list", "[serialize]")
 
 // Local settings for Empecable file checker.
 // empecable_words: aaa
+
+
+TEST_CASE("SerialPod binary precision, bytes, and corrupt input", "[serialize]") {
+  const double input = 1.2345678901234567;
+  const std::string bytes{"a\0\xff\n", 4};
+  std::stringstream buffer;
+  emp::SerialPod save(buffer, true, emp::SerialPod::Format::BINARY);
+  save(input, bytes, int64_t{INT64_MIN}, uint64_t{UINT64_MAX});
+  const auto encoded = buffer.str();
+  double decoded = 0;
+  std::string decoded_bytes;
+  int64_t low = 0;
+  uint64_t high = 0;
+  emp::SerialPod load(buffer, false, emp::SerialPod::Format::BINARY);
+  load(decoded, decoded_bytes, low, high);
+  REQUIRE(load.Good());
+  CHECK(decoded == input);
+  CHECK(decoded_bytes == bytes);
+  CHECK(low == INT64_MIN);
+  CHECK(high == UINT64_MAX);
+  for (size_t n = 0; n < encoded.size(); ++n) {
+    std::stringstream truncated{encoded.substr(0, n)};
+    emp::SerialPod pod(truncated, false, emp::SerialPod::Format::BINARY);
+    pod(decoded, decoded_bytes, low, high);
+    CHECK_FALSE(pod.Good());
+  }
+  std::stringstream text;
+  emp::SerialPod text_save(text, true);
+  text_save(input);
+  emp::SerialPod text_load(text, false);
+  text_load(decoded);
+  CHECK(decoded == input);
+
+  for (const auto & bad : {"junk\n", "12junk\n", "9999999999999999999999\n"}) {
+    std::stringstream malformed{bad};
+    emp::SerialPod pod(malformed, false);
+    int value = 42;
+    pod(value);
+    CHECK_FALSE(pod.Good());
+    CHECK(value == 42);
+  }
+  std::stringstream oversized{"9999999999999999\n"};
+  emp::SerialPod bounded(oversized, false);
+  std::vector<int> values;
+  bounded(values);
+  CHECK_FALSE(bounded.Good());
+  CHECK(values.empty());
+}
