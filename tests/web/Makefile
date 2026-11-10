@@ -57,3 +57,14 @@ clean:
 
 # Debugging information
 print-%: ; @echo '$(subst ','\'',$*=$($*))'
+
+# Offline DOM regressions. Uses the existing Karma/Chrome dependencies in tests/web/node_modules.
+.PHONY: test-browser-reusable
+test-browser-reusable:
+	$(CXX_web) $(CFLAGS_all) -fno-exceptions -O1 -g0 ReusableControls.cpp --js-library ../../include/emp/web/library_emp.js -sEXPORTED_FUNCTIONS=_main,_empCppCallback,_malloc,_free -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,stringToUTF8 -sNO_EXIT_RUNTIME=1 -sWASM=1 -sSINGLE_FILE=1 -sWASM_ASYNC_COMPILATION=0 -o test-ReusableControls.js
+	./node_modules/.bin/karma start karma-reusable.conf.js
+
+.PHONY: test-native-helpers-web
+test-native-helpers-web:
+	$(CXX_web) $(CFLAGS_all) -fno-exceptions NativeHelpers.cpp -sENVIRONMENT=node -sEXIT_RUNTIME=1 -o test-NativeHelpers.js
+	node test-NativeHelpers.js
