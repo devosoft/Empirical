@@ -56,12 +56,12 @@ namespace emp {
             emp_i.images[img_id].onload = function() {
               emp_i.image_load_count += 1;
               emp.Callback($1);
-            }
+            };
 
             emp_i.images[img_id].onerror = function() {
               emp_i.image_error_count += 1;
               emp.Callback($2);
-            }
+            };
 
             return img_id;
           },
