@@ -21,6 +21,8 @@
 
 #include <algorithm>         // std::count
 #include <cerrno>            // errno, ERANGE
+#include <expected>
+#include <cmath>
 #include <charconv>          // std::from_chars
 #include <cctype>            // std::toupper and std::tolower
 #include <concepts>          // std::same_as<>
@@ -1065,58 +1067,67 @@ namespace emp {
       return *this = Make(std::forward<Ts>(args)...);
     }
 
-    // Arithmetic conversions accept surrounding whitespace, require all other characters to
-    // participate in the conversion, and return a default value if conversion fails.
+    struct NumericParseOptions {
+      bool allow_whitespace = true;
+      bool finite_only = false;
+    };
+
+    /// Recoverable arithmetic conversion. All non-whitespace input must be consumed.
+    /// Error strings distinguish invalid input, range errors, and nonfinite results.
+    template <typename T>
+      requires (std::is_arithmetic_v<T> && !std::same_as<T, bool>)
+    [[nodiscard]] std::expected<T, std::string> TryAs(
+      NumericParseOptions options = {true, false}) const {
+      const char * begin = data();
+      const char * end = begin + size();
+      if (options.allow_whitespace) {
+        while (begin != end && std::isspace(static_cast<unsigned char>(*begin))) ++begin;
+        while (begin != end && std::isspace(static_cast<unsigned char>(end[-1]))) --end;
+      } else if (begin != end && (std::isspace(static_cast<unsigned char>(*begin))
+                              || std::isspace(static_cast<unsigned char>(end[-1])))) {
+        return std::unexpected("Surrounding whitespace is not allowed.");
+      }
+      if (begin == end) return std::unexpected("Expected a number.");
+      T value{};
+      if constexpr (std::integral<T>) {
+        if (*begin == '+') {
+          ++begin;
+          if (begin == end || *begin == '+' || *begin == '-')
+            return std::unexpected("Invalid integer syntax.");
+        }
+        const auto [ptr, error] = std::from_chars(begin, end, value);
+        if (error == std::errc::result_out_of_range)
+          return std::unexpected("Number is outside the destination type's range.");
+        if (error != std::errc{} || ptr != end)
+          return std::unexpected("Invalid integer syntax or trailing characters.");
+      } else {
+        // A bounded copy also makes embedded NULs and trailing bytes rejectable.
+        const std::string input(begin, end);
+        char * parsed_end = nullptr;
+        errno = 0;
+        if constexpr (std::same_as<T, float>) value = std::strtof(input.c_str(), &parsed_end);
+        else if constexpr (std::same_as<T, double>) value = std::strtod(input.c_str(), &parsed_end);
+        else value = std::strtold(input.c_str(), &parsed_end);
+        if (errno == ERANGE)
+          return std::unexpected("Number is outside the destination type's range.");
+        if (parsed_end == input.c_str() || parsed_end != input.c_str() + input.size())
+          return std::unexpected("Invalid floating-point syntax or trailing characters.");
+        if (options.finite_only && !std::isfinite(value))
+          return std::unexpected("Expected a finite number.");
+      }
+      return value;
+    }
+
+    /// Convert arithmetic values, returning fallback_val on failure.
     template <typename T>
     [[nodiscard]] T As(const T & fallback_val=T{}) const {
       using value_t = std::remove_cv_t<T>;
-
-      if constexpr (std::same_as<value_t, std::string>
-                    || std::same_as<value_t, emp::String>) {
+      if constexpr (std::same_as<value_t, std::string> || std::same_as<value_t, emp::String>) {
         return *this;
-      } else if constexpr (
-        std::integral<value_t> && !std::same_as<value_t, bool>
-        && !std::same_as<value_t, char> && !std::same_as<value_t, signed char>
-        && !std::same_as<value_t, unsigned char>) {
-        value_t out{};
-        const char * begin = data();
-        const char * end = begin + size();
-        while (begin != end && std::isspace(static_cast<unsigned char>(*begin))) { ++begin; }
-        while (begin != end && std::isspace(static_cast<unsigned char>(end[-1]))) { --end; }
-
-        // Unlike the other signs, from_chars does not accept a leading '+'.
-        if (begin != end && *begin == '+') {
-          ++begin;
-          if (begin == end || *begin == '+' || *begin == '-') { return fallback_val; }
-        }
-
-        const auto [ptr, error] = std::from_chars(begin, end, out);
-        return begin != end && error == std::errc{} && ptr == end ? out : fallback_val;
-      } else if constexpr (std::floating_point<value_t>) {
-        const char * const string_end = data() + size();
-        const char * content_begin = data();
-        while (content_begin != string_end
-               && std::isspace(static_cast<unsigned char>(*content_begin))) {
-          ++content_begin;
-        }
-        if (content_begin == string_end) { return fallback_val; }
-
-        char * end_ptr = nullptr;
-        errno = 0;
-        value_t out{};
-        if constexpr (std::same_as<value_t, float>) {
-          out = std::strtof(c_str(), &end_ptr);
-        } else if constexpr (std::same_as<value_t, double>) {
-          out = std::strtod(c_str(), &end_ptr);
-        } else {
-          out = std::strtold(c_str(), &end_ptr);
-        }
-        const bool range_error = errno == ERANGE;
-        while (end_ptr != string_end && std::isspace(static_cast<unsigned char>(*end_ptr))) {
-          ++end_ptr;
-        }
-        const bool success = end_ptr == string_end && !range_error;
-        return success ? out : fallback_val;
+      } else if constexpr (std::floating_point<value_t> || (std::integral<value_t>
+        && !std::same_as<value_t, bool> && !std::same_as<value_t, char>
+        && !std::same_as<value_t, signed char> && !std::same_as<value_t, unsigned char>)) {
+        return TryAs<value_t>().value_or(fallback_val);
       } else {
         std::stringstream ss;
         ss << *this;

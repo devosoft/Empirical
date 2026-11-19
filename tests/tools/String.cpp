@@ -596,3 +596,17 @@ TEST_CASE("Test String assign and Macro functions", "[tools]")
   );
   CHECK(test == "[[[ABC]]];\n  [[[\"DEF\"]]];\n [[[ \"([{\"]]];\n  and normal;");
 }
+
+TEST_CASE("String recoverable numeric conversions distinguish invalid input", "[tools]") {
+  CHECK(emp::String(" +42 ").TryAs<int>()==42);
+  CHECK(emp::String("-0.125").TryAs<double>()==-.125);
+  CHECK_FALSE(emp::String("-1").TryAs<unsigned>());
+  CHECK_FALSE(emp::String("18446744073709551616").TryAs<uint64_t>());
+  CHECK_FALSE(emp::String("12tail").TryAs<int>());
+  CHECK_FALSE(emp::String(std::string("1\0x",3)).TryAs<double>());
+  CHECK_FALSE(emp::String(" 1").TryAs<double>({false,false}));
+  CHECK_FALSE(emp::String("nan").TryAs<double>({true,true}));
+  CHECK(emp::String("inf").TryAs<double>());
+  CHECK(emp::String("bad").As<int>(17)==17);
+  CHECK(emp::String("a").As<char>()=='a');
+}
