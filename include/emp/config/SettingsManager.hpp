@@ -144,6 +144,8 @@
 #include "../serialize/SerialPod.hpp"
 #include "../tools/String.hpp"
 
+#include "SettingsParser.hpp"
+
 namespace emp {
 
   class SettingsManager {
@@ -672,11 +674,12 @@ namespace emp {
 
     // Build the lexer to load the file.
     Lexer lexer;
-    const int bool_value_ID;
-    const int ident_ID;
-    const int int_ID;
-    const int double_ID;
-    const int string_ID;
+    const SettingsTokenIDs token_ids = RegisterSettingsTokens(lexer);
+    const int bool_value_ID = token_ids.boolean;
+    const int ident_ID = token_ids.identifier;
+    const int int_ID = token_ids.integer;
+    const int double_ID = token_ids.real;
+    const int string_ID = token_ids.string;
 
     // === HELPER FUNCTIONS ===
 
@@ -940,19 +943,34 @@ namespace emp {
     }
 
   public:
-    SettingsManager()
-      : bool_value_ID(lexer.AddToken("bool_val", "[Oo][Nn]|[Tt][Rr][Uu][Ee]|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]"))
-      , ident_ID(lexer.AddToken("identifier", "[a-zA-Z_][a-zA-Z0-9_.]*"))
-      , int_ID(lexer.AddToken("int", "[-+]?[0-9]+"))
-      , double_ID(lexer.AddToken(
-          "double",
-          "[-+]?([0-9]+(\\.[0-9]+)?|\\.[0-9]+)([eE][-+]?[0-9]+)?"
-        ))
-      , string_ID(lexer.AddToken("string", "(\\\"([^\"\\\\]|(\\\\.))*\\\")|(\\'([^'\\\\]|(\\\\.))*\\')"))
-    {
-      lexer.IgnoreToken("whitespace", "[ \\t\\r]+");
-      lexer.IgnoreToken("comment", "#.+");
-      lexer.IgnoreToken("continue_line", "\\\\[ ]*\\n");
+    SettingsManager() = default;
+
+    /// Decode a configuration literal; already-unquoted CLI arguments pass through.
+    /// Raw keyword tokens are never decoded automatically, preserving nested commands.
+    [[nodiscard]] static std::expected<emp::String, emp::String> TryDecodeCommandArgument(
+      const emp::String & value) {
+      if (value.empty() || (value.front() != '\"' && value.front() != '\'')) return value;
+      if (!value.IsLiteralString("\"'")) return std::unexpected("Invalid quoted command argument.");
+      return value.ConvertStringFromLiteral("\"'");
+    }
+    [[nodiscard]] static emp::String DecodeCommandArgument(const emp::String & value) {
+      auto decoded = TryDecodeCommandArgument(value);
+      if (!decoded) emp::notify::Error(decoded.error());
+      return *decoded;
+    }
+
+    /// Inspect syntax without invoking keyword callbacks or mutating settings.
+    [[nodiscard]] SettingsParser::Result ParseConfiguration(const emp::String & text) const {
+      return SettingsParser::Parse(lexer, token_ids, text, [this](const emp::String & name) { return HasKeyword(name); });
+    }
+
+    /// Export registered setting values. A predicate can omit host-local settings.
+    [[nodiscard]] std::map<emp::String, emp::String> SnapshotSettings(
+      const std::function<bool(const emp::String &)> & include = {}) const {
+      std::map<emp::String, emp::String> result;
+      for (const auto & [name, info] : value_map)
+        if (info.IsSetting() && (!include || include(name))) result.emplace(name, info.AsString());
+      return result;
     }
 
     void SetVerbose(bool in=true) { verbose = in; }
@@ -1289,9 +1307,7 @@ namespace emp {
           }
 
           emp::String filename = args.back();
-          if (filename.IsLiteralString("\"'")) {
-            filename = filename.ConvertStringFromLiteral("\"'");
-          }
+          filename = DecodeCommandArgument(filename);
           if (filename.empty()) {
             emp::notify::Error(keyword, " output redirection requires a non-empty filename.");
           }
@@ -1490,6 +1506,12 @@ namespace emp {
         std::istreambuf_iterator<char>{is},
         std::istreambuf_iterator<char>{}
       };
+      const auto syntax = ParseConfiguration(config_text);
+      if (!syntax) {
+        const auto & error = syntax.error().front();
+        emp::notify::Error("Configuration syntax at ", error.location.line, ":", error.location.column,
+                           ": ", error.message);
+      }
       emp::TokenStream tokens = lexer.Tokenize(config_text);
       Iterator it = tokens.begin();
       while (it.Any()) LoadLine(it);
