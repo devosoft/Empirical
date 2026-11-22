@@ -56,6 +56,27 @@ namespace emp {
       pod(link_ids);
     }
 
+    /// Inactive portable bodies restore to the canonical deactivated physics state.
+    void SerializePortable(SerialPod & pod) {
+      const bool active = SurfaceBody::SerializePortable(pod);
+      if (!pod.Good()) return;
+      if (!active) {
+        if (pod.IsLoad()) { Deactivate(); orientation = Angle{}; mass = 1; target_radius = 1; }
+        return;
+      }
+      double portion = orientation.AsPortion();
+      pod(start_time, velocity.X(), velocity.Y(), mass, target_radius,
+          total_shift.X(), total_shift.Y(), total_abs_shift.X(), total_abs_shift.Y(), portion, link_ids);
+      if (pod.IsLoad() && pod.Good()) {
+        for (double value : {start_time, velocity.X(), velocity.Y(), mass, target_radius,
+             total_shift.X(), total_shift.Y(), total_abs_shift.X(), total_abs_shift.Y(), portion}) {
+          if (!std::isfinite(value)) { pod.Fail(); return; }
+        }
+        if (portion < 0 || portion >= 1 || mass <= 0 || target_radius < 0) { pod.Fail(); return; }
+        orientation.SetPortion(portion);
+      }
+    }
+
     // Accessors
     [[nodiscard]] double GetStartTime() const { return start_time; }
     [[nodiscard]] const Point & GetVelocity() const { return velocity; }

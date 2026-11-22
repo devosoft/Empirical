@@ -71,6 +71,30 @@ namespace emp {
       }
     }
 
+    /// Version-1 portable body encoding. Inactivity never writes a machine-width sentinel.
+    bool SerializePortable(SerialPod & pod) {
+      uint8_t version = 1;
+      bool active = id != NO_ID;
+      pod(version, active);
+      if (!pod.Good() || version != 1) { pod.Fail(); return false; }
+      if (!active) {
+        if (pod.IsLoad()) { Deactivate(); perimeter = Circle{1.0}; color = Palette::BLACK; }
+        return false;
+      }
+      size_t saved_id = id;
+      double x = perimeter.GetX(), y = perimeter.GetY(), radius = perimeter.GetRadius();
+      std::string color_name = color.ToString();
+      pod(saved_id, x, y, radius, color_name);
+      if (pod.IsLoad() && pod.Good()) {
+        if (saved_id == NO_ID || !std::isfinite(x) || !std::isfinite(y)
+            || !std::isfinite(radius) || radius < 0) { pod.Fail(); return false; }
+        id = saved_id;
+        perimeter = Circle{Point{x, y}, radius};
+        color = color_name;
+      }
+      return pod.Good();
+    }
+
     // Track body version with surface version to ensure no mis-matches.
     #ifndef NDEBUG
     mutable int version = -1;

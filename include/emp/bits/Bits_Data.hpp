@@ -185,6 +185,7 @@ namespace emp {
     struct Bits_Data_Mem_Static_Base : public BASE_T {
       using base_size_t                  = BASE_T;
       using field_t                      = bits_field_t;
+      static constexpr size_t GetCapacity() { return CAPACITY; }
       static constexpr size_t MAX_FIELDS = (1 + ((CAPACITY - 1) / NUM_FIELD_BITS));
 
       emp::array<field_t, MAX_FIELDS> bits;  ///< Fields to hold the actual bit values.

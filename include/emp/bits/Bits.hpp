@@ -1152,6 +1152,12 @@ namespace emp {
     /// @brief Save or restore all bits via an Empirical SerialPod.
     void Serialize(emp::SerialPod & pod) { pod(_data); }
 
+    /// Opt-in portable encoding; legacy Serialize() keeps its existing representation.
+    void SerializePortable(emp::SerialPod & pod) {
+      if constexpr (requires { DATA_T::GetCapacity(); }) pod.SerializeBits(*this, DATA_T::GetCapacity());
+      else pod.SerializeBits(*this);
+    }
+
 
     // =========  Standard Library COMPATIBILITY  ========= //
     // A set of functions to allow drop-in replacement with std::bitset.

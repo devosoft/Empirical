@@ -48,6 +48,8 @@
 #ifndef INCLUDE_EMP_SERIALIZE_SERIAL_POD_HPP_GUARD
 #define INCLUDE_EMP_SERIALIZE_SERIAL_POD_HPP_GUARD
 
+#include <expected>
+#include <string_view>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -284,6 +286,18 @@ namespace emp {
       return true;
     }
 
+    /// Temporarily tighten the logical container-byte limit for one load operation.
+    template <typename T>
+    SerialPod & LoadWithLimit(T & value, size_t bytes) {
+      struct Restore {
+        size_t & target;
+        size_t previous;
+        ~Restore() { target = previous; }
+      } restore{max_container_bytes, max_container_bytes};
+      max_container_bytes = std::min(max_container_bytes, bytes);
+      return Load(value);
+    }
+
     // Load a stand-alone value.
     template <typename T>
     T LoadValue() {
@@ -479,6 +493,35 @@ namespace emp {
       return *this;
     }
 
+    /// Version-1 logical-bit encoding: version byte, length, then low-bit-first octets.
+    /// max_bits allows capped/fixed containers to reject input before resizing.
+    template <typename BITS>
+    SerialPod & SerializeBits(BITS & bits, size_t max_bits = std::numeric_limits<size_t>::max()) {
+      uint8_t version = 1;
+      size_t count = bits.size();
+      (*this)(version, count);
+      if (!Good() || version != 1 || count > max_bits) { Fail(); return *this; }
+      const size_t bytes = count / 8 + (count % 8 != 0);
+      if (!CheckContainerSize(bytes)) return *this;
+      if constexpr (requires { BITS::IsFixedSize(); }) {
+        if (BITS::IsFixedSize() && count != bits.size()) { Fail(); return *this; }
+      }
+      if (IsLoad()) { bits.resize(count); bits.Clear(); }
+      for (size_t offset = 0; offset < count && Good();) {
+        const size_t width = std::min(size_t{8}, count - offset);
+        uint8_t byte = 0;
+        if (IsSave()) for (size_t i = 0; i < width; ++i)
+          if (bits[offset + i]) byte |= uint8_t(1u << i);
+        (*this)(byte);
+        if (IsLoad() && Good()) {
+          if (width < 8 && (byte >> width)) { Fail(); return *this; }
+          for (size_t i = 0; i < width; ++i) if (byte & (1u << i)) bits.Set(offset + i);
+        }
+        offset += width;
+      }
+      return *this;
+    }
+
     /// A specialized version of UseAccessors for containers to maintain container size.
     /// On save, writes `in.size()`; on load, calls `in.resize()` to restore the element count.
     /// Constrained to types that expose a size()-and-resize() interface (e.g. std::vector,
@@ -534,7 +577,7 @@ namespace emp {
     return pod;
   }
 
-  template <IsSetContainer SET_T>
+  template <typename SET_T> requires IsSetContainer<std::remove_cv_t<SET_T>>
   SerialPod & SerialSave(SerialPod & pod, SET_T & set) {
     pod.Save(set.size());
     for (auto & element : set) { pod.Save(element); }
@@ -559,7 +602,7 @@ namespace emp {
     return pod;
   }
 
-  template <IsMapContainer MAP_T>
+  template <typename MAP_T> requires IsMapContainer<std::remove_cv_t<MAP_T>>
   SerialPod & SerialSave(SerialPod & pod, MAP_T & m) {
     pod.Save(m.size());
     for (auto & [key, val] : m) { pod.Save(key); pod.Save(val); }
@@ -666,6 +709,49 @@ namespace emp {
     return pod;
   }
 
+
+  struct SerialError {
+    std::string message;
+    size_t offset = 0;
+    bool operator==(const SerialError &) const = default;
+  };
+
+  /// Encode to an owned byte string. Existing Serialize/SerialSave customizations apply.
+  template <typename T>
+  [[nodiscard]] std::expected<std::string, SerialError> ToBytes(T & value) {
+    std::ostringstream output(std::ios::out | std::ios::binary);
+    SerialPod pod(output, SerialPod::Format::BINARY);
+    pod(value);
+    if (!pod.Good()) return std::unexpected(SerialError{"Unable to serialize value.", output.str().size()});
+    return output.str();
+  }
+
+  /// Decode into an existing object. On failure the destination may be partially updated.
+  template <typename T>
+  [[nodiscard]] std::expected<void, SerialError> FromBytes(
+    std::string_view bytes, T & value, size_t max_container_bytes = 64 * 1024 * 1024) {
+    std::istringstream input(std::string(bytes), std::ios::in | std::ios::binary);
+    SerialPod pod(input, SerialPod::Format::BINARY);
+    pod.SetMaxContainerBytes(max_container_bytes);
+    pod(value);
+    const bool good = pod.Good();
+    input.clear();
+    const auto position = input.tellg();
+    const size_t offset = position < 0 ? bytes.size() : static_cast<size_t>(position);
+    if (!good) return std::unexpected(SerialError{"Invalid or truncated serialized value.", offset});
+    if (offset != bytes.size()) return std::unexpected(SerialError{"Trailing bytes after serialized value.", offset});
+    return {};
+  }
+
+  template <typename T>
+    requires std::default_initializable<T> && std::movable<T>
+  [[nodiscard]] std::expected<T, SerialError> FromBytes(
+    std::string_view bytes, size_t max_container_bytes = 64 * 1024 * 1024) {
+    T value{};
+    auto result = FromBytes(bytes, value, max_container_bytes);
+    if (!result) return std::unexpected(result.error());
+    return value;
+  }
 
 }  // namespace emp
 
