@@ -262,6 +262,32 @@ namespace emp {
       return *this;
     }
 
+    /// Deterministic binary64 direction for all 65,536 angle values.
+    /// Requires IEEE binary64, round-to-nearest, no fast-math, and -ffp-contract=off.
+    /// The coordinate convention matches GetPoint(): zero points upward.
+    [[nodiscard]] Point GetPointDeterministic(double distance = 1.0) const {
+      const int ticks = static_cast<int>(AsPortion() * 65536.0);
+      const int quarter = (ticks + 8192) / 16384;
+      const double x = (ticks - quarter * 16384) * 0x1.921fb54442d18p-14;
+      const double z = x * x;
+      const double sine = x + x * z * (-1.0 / 6 + z * (1.0 / 120 + z * (-1.0 / 5040
+        + z * (1.0 / 362880 + z * (-1.0 / 39916800 + z * (1.0 / 6227020800
+        + z * (-1.0 / 1307674368000 + z * (1.0 / 355687428096000
+        - z / 121645100408832000))))))));
+      const double cosine = 1 + z * (-1.0 / 2 + z * (1.0 / 24 + z * (-1.0 / 720
+        + z * (1.0 / 40320 + z * (-1.0 / 3628800 + z * (1.0 / 479001600
+        + z * (-1.0 / 87178291200 + z * (1.0 / 20922789888000
+        + z * (-1.0 / 6402373705728000 + z / 2432902008176640000)))))))));
+      switch (quarter & 3) {
+        case 0: return {sine * distance, cosine * distance};
+        case 1: return {cosine * distance, -sine * distance};
+        case 2: return {-sine * distance, -cosine * distance};
+        default: return {-cosine * distance, sine * distance};
+      }
+    }
+    [[nodiscard]] double SinDeterministic() const { return GetPointDeterministic().X(); }
+    [[nodiscard]] double CosDeterministic() const { return GetPointDeterministic().Y(); }
+
     [[nodiscard]] double Sin() const { return sin(AsRadians()); }
     [[nodiscard]] double Cos() const { return cos(AsRadians()); }
     [[nodiscard]] double Tan() const { return tan(AsRadians()); }
