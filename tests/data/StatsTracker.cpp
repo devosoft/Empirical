@@ -81,3 +81,12 @@ TEST_CASE("Test StatsTracker Printing", "[data]")
   REQUIRE(os.str().find("2 samples") != std::string::npos);
   REQUIRE(os.str().find("total 6") != std::string::npos);
 }
+
+TEST_CASE("Stable statistics preserve finite means and serialize", "[data][serialize]") {
+  emp::StatsTracker<double> stats;stats.Add(1e308);stats.Add(1e308);
+  CHECK(std::isfinite(stats.GetAverage()));CHECK(stats.GetAverage()==1e308);
+  CHECK_FALSE(stats.AddFinite(INFINITY));CHECK_FALSE(stats.AddFinite(NAN));CHECK(stats.GetCount()==2);
+  auto bytes=emp::ToBytes(stats);REQUIRE(bytes);auto copy=emp::FromBytes<emp::StatsTracker<double>>(*bytes);
+  REQUIRE(copy);CHECK(copy->GetAverage()==stats.GetAverage());CHECK(copy->GetCount()==2);
+  stats.Reset();stats.Add(1e308);stats.Add(-1e308);CHECK(stats.GetAverage()==0);
+}
