@@ -2,127 +2,208 @@
  * This file is part of Empirical, https://github.com/devosoft/Empirical
  * Copyright (C) 2026 Michigan State University
  * MIT Software license; see doc/LICENSE.md
- *
  * @file include/emp/data/DataOutput.hpp
- * @brief DataOutput monitors a set of functions to output CSV data
  */
-
+/** Callable CSV columns with checked output and schema-verified append support. */
 #pragma once
-
 #ifndef INCLUDE_EMP_DATA_DATA_OUTPUT_HPP_GUARD
 #define INCLUDE_EMP_DATA_DATA_OUTPUT_HPP_GUARD
-
 #include <concepts>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
-#include <stddef.h>
+#include <memory>
 
 #include "../base/assert.hpp"
-#include "../base/Ptr.hpp"
+#include "../base/notify.hpp"
 #include "../base/vector.hpp"
 #include "../tools/String.hpp"
 
 namespace emp {
-
   class DataOutput {
-  private:
-    emp::String            filename;
-    std::filesystem::path  filepath;
-    emp::Ptr<std::ostream> fp = nullptr;
+    String filename;
+    std::filesystem::path filepath;
+    std::unique_ptr<std::ofstream> fp;
+    using fun_t = std::function<String()>;
+    vector<String> output_names;
+    vector<fun_t> output_funs;
+    bool append = false, verify_header = true, create_directories = false, enabled = true;
+    String last_error;
 
-    using fun_t = std::function<emp::String()>;
-
-    emp::vector<emp::String> output_names;
-    emp::vector<fun_t>       output_funs;
-
-    void OpenFile() {
-      emp_assert(!filename.empty(), "DataOutput: filename must be set before output");
-      fp = emp::NewPtr<std::ofstream>(filepath / filename.str());
+    std::expected<void, String> Fail(const String & error) {
+      last_error = error;
+      return std::unexpected(error);
     }
 
+    std::expected<bool, String> OpenFile() {
+      if (filename.empty()) { return std::unexpected(String("DataOutput filename is empty.")); }
+      const auto path = filepath / filename.str();
+      std::error_code error;
+      if (create_directories && !path.parent_path().empty()) {
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error) {
+          return std::unexpected(String("Cannot create output directory: ") + error.message());
+        }
+      }
+      bool has_data = false;
+      if (append) {
+        const bool exists = std::filesystem::exists(path, error);
+        if (error) {
+          return std::unexpected(String("Cannot inspect output file: ") + error.message());
+        }
+        if (exists) {
+          const auto size = std::filesystem::file_size(path, error);
+          if (error) {
+            return std::unexpected(String("Cannot size output file: ") + error.message());
+          }
+          has_data = size != 0;
+        }
+        if (has_data && verify_header) {
+          std::ifstream existing(path, std::ios::binary);
+          const auto expected = GetHeader() + "\n";
+          std::string header(expected.size(), '\0');
+          if (!existing.read(header.data(), header.size()) || header != expected) {
+            return std::unexpected(String("Cannot append CSV with different column names: ") +
+                                   path.string());
+          }
+        }
+      }
+      auto opened = std::make_unique<std::ofstream>(path,
+                                                    std::ios::binary | std::ios::out |
+                                                      (append ? std::ios::app : std::ios::trunc));
+      if (!*opened) { return std::unexpected(String("Cannot open output file: ") + path.string()); }
+      fp = std::move(opened);
+      return !has_data;
+    }
+
+    void Require(std::expected<void, String> result) {
+      if (!result) { emp::notify::Error(result.error()); }
+    }
   public:
     DataOutput() = default;
-    DataOutput(const emp::String & filename) { SetFilename(filename); }
 
-    ~DataOutput() { if (!fp.IsNull()) fp.Delete(); }
+    explicit DataOutput(const String & name) { SetFilename(name); }
 
-    [[nodiscard]] bool        IsActive()    const { return !filename.empty(); }
-    [[nodiscard]] size_t      NumColumns()  const { return output_names.size(); }
-    [[nodiscard]] emp::String GetFilename() const { return filename; }
+    DataOutput(DataOutput &&)                  = default;
+    DataOutput & operator=(DataOutput &&)      = default;
+    DataOutput(const DataOutput &)             = delete;
+    DataOutput & operator=(const DataOutput &) = delete;
+
+    [[nodiscard]] bool IsActive() const { return !filename.empty(); }
+
+    [[nodiscard]] size_t NumColumns() const { return output_names.size(); }
+
+    [[nodiscard]] String GetFilename() const { return filename; }
+
     [[nodiscard]] std::filesystem::path GetFilepath() const { return filepath; }
 
-    void SetFilename(const emp::String & name) {
-      emp_assert(fp.IsNull(), "SetFilename called after output has started");
+    [[nodiscard]] const auto & GetColumnNames() const { return output_names; }
+
+    [[nodiscard]] const String & GetLastError() const { return last_error; }
+
+    [[nodiscard]] String GetHeader() const {
+      String header;
+      for (size_t i = 0; i < output_names.size(); ++i) {
+        if (i) { header += ','; }
+        header += output_names[i].AsCSVSafe();
+      }
+      return header;
+    }
+
+    void SetFilename(const String & name) {
+      emp_assert(!fp);
       filename = name;
     }
 
     void SetFilepath(const std::filesystem::path & path) {
-      emp_assert(fp.IsNull(), "SetFilepath called after output has started");
+      emp_assert(!fp);
       filepath = path;
     }
 
-    /// Add a column using a pre-defined function that returns an emp::String.
-    void AddColumn(const emp::String & name, fun_t output_fun) {
-      output_names.push_back(name);
-      output_funs.push_back(std::move(output_fun));
+    void SetAppend(bool value = true, bool check_schema = true) {
+      emp_assert(!fp);
+      append        = value;
+      verify_header = check_schema;
     }
 
-    /// Add a column using a pre-defined function that returns a non-string.
-    template <typename FUN_T>
-    requires std::invocable<FUN_T>
-    void AddColumn(const emp::String & name, FUN_T output_fun) {
-      output_names.push_back(name);
-      output_funs.push_back([fun=std::move(output_fun)](){ return emp::MakeString(fun()); });
+    void SetCreateDirectories(bool value = true) {
+      emp_assert(!fp);
+      create_directories = value;
     }
 
-    /// Monitor a variable by reference.  Note: `var` must outlive this DataOutput instance.
+    void SetEnabled(bool value) { enabled = value; }
+
+    void AddColumn(const String & name, fun_t fun) {
+      emp_assert(!fp, "Columns cannot change after output starts.");
+      output_names.push_back(name);
+      output_funs.push_back(std::move(fun));
+    }
+
+    template <typename FUN>
+      requires std::invocable<FUN>
+    void AddColumn(const String & name, FUN fun) {
+      AddColumn(name, fun_t([fun = std::move(fun)] { return emp::MakeString(fun()); }));
+    }
+
     template <typename T>
-    requires (!std::invocable<T>)
-    void AddColumn(const emp::String & name, const T & var) {
-      AddColumn(name, [&var]() { return emp::MakeString(var); });
+      requires(!std::invocable<T>)
+    void AddColumn(const String & name, const T & value) {
+      AddColumn(name, [&value] { return emp::MakeString(value); });
     }
 
-    void PrintHeaders() {
-      if (fp.IsNull()) OpenFile();
-      for (size_t i = 0; i < output_names.size(); ++i) {
-        if (i) *fp << ',';
-        *fp << output_names[i].AsCSVSafe();
-      }
-      *fp << '\n';
-    }
-
-    /// Print a row of data.  Opens the file and prints headers on the first call.
-    void DoOutput() {
-      if (fp.IsNull()) PrintHeaders();
-      OutputLine(*fp);
-    }
-
-    /// Output the next line to the terminal; print labels with each output.
-    void DoTerminalOutput() {
-      OutputLine(std::cout, true, "; ");
-    }
-
-    // Output a single line to the provided stream.
-    // Indicate if the labels should be included on THIS line (vs. only at top)
-    void OutputLine(std::ostream & os, bool include_labels=false, emp::String separator=",") {
-      emp_assert(output_names.size() == output_funs.size());
+    [[nodiscard]] std::expected<void, String> TryOutputLine(std::ostream & output,
+                                                            bool include_labels = false,
+                                                            String separator    = ",") {
+      if (!enabled) { return {}; }
       for (size_t i = 0; i < output_funs.size(); ++i) {
-        if (i) os << separator;
-
-        if (include_labels) os << output_names[i] << ":";
-
-        // Quote non-numeric values as CSV string literals.
-        emp::String output = output_funs[i]();
-        if (!include_labels) output.SetCSVSafe();
-
-        os << output;
+        if (i) { output << separator; }
+        if (include_labels) { output << output_names[i] << ':'; }
+        String value = output_funs[i]();
+        if (!include_labels) { value.SetCSVSafe(); }
+        output << value;
       }
-      os << std::endl;
+      output << '\n';
+      output.flush();
+      if (!output) { return Fail("Failed writing data output."); }
+      last_error.clear();
+      return {};
+    }
+
+    [[nodiscard]] std::expected<void, String> TryPrintHeaders() {
+      if (!enabled) { return {}; }
+      bool print = true;
+      if (!fp) {
+        auto opened = OpenFile();
+        if (!opened) { return Fail(opened.error()); }
+        print = *opened;
+      }
+      if (print) { *fp << GetHeader() << '\n'; }
+      fp->flush();
+      if (!*fp) { return Fail("Failed writing CSV header."); }
+      last_error.clear();
+      return {};
+    }
+
+    [[nodiscard]] std::expected<void, String> TryOutput() {
+      if (!enabled) { return {}; }
+      if (!fp) {
+        auto result = TryPrintHeaders();
+        if (!result) { return result; }
+      }
+      return TryOutputLine(*fp);
+    }
+
+    void PrintHeaders() { Require(TryPrintHeaders()); }
+
+    void DoOutput() { Require(TryOutput()); }
+
+    void DoTerminalOutput() { Require(TryOutputLine(std::cout, true, "; ")); }
+
+    void OutputLine(std::ostream & output, bool labels = false, String separator = ",") {
+      Require(TryOutputLine(output, labels, separator));
     }
   };
-
 }  // namespace emp
-
-#endif  // #ifndef INCLUDE_EMP_DATA_DATA_OUTPUT_HPP_GUARD
+#endif
