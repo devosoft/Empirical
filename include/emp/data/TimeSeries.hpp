@@ -3,11 +3,15 @@
  * Copyright (C) 2026 Michigan State University
  * MIT Software license; see doc/LICENSE.md
  * @file include/emp/data/TimeSeries.hpp
+ * 
+ * Size-bounded, serializable samples with progressively coarser sampling.
  */
-/** Size-bounded, serializable samples with progressively coarser sampling. */
+
 #pragma once
+
 #ifndef INCLUDE_EMP_DATA_TIME_SERIES_HPP_GUARD
 #define INCLUDE_EMP_DATA_TIME_SERIES_HPP_GUARD
+
 #include <expected>
 #include <limits>
 
