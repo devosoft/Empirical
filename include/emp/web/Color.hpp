@@ -18,6 +18,10 @@
 #ifndef INCLUDE_EMP_WEB_COLOR_HPP_GUARD
 #define INCLUDE_EMP_WEB_COLOR_HPP_GUARD
 
+#include <optional>
+
+#include "../base/array.hpp"
+#include "../base/vector.hpp"
 #include "../tools/String.hpp"
 
 namespace emp {
@@ -35,6 +39,26 @@ namespace emp {
       m_color = name;
       return *this;
     };
+
+    /// Decode #RGB or #RRGGBB without requiring a browser or changing color storage.
+    [[nodiscard]] std::optional<emp::array<int, 3>> GetRGBChannels() const {
+      if (m_color.empty() || m_color[0] != '#' || (m_color.size() != 4 && m_color.size() != 7)) return {};
+      auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+      };
+      emp::array<int, 3> rgb{};
+      for (size_t i = 0; i < 3; ++i) {
+        const size_t offset = m_color.size() == 4 ? i + 1 : 2*i + 1;
+        const int hi = hex(m_color[offset]);
+        const int lo = m_color.size() == 4 ? hi : hex(m_color[offset + 1]);
+        if (hi < 0 || lo < 0) return {};
+        rgb[i] = hi * 16 + lo;
+      }
+      return rgb;
+    }
 
     constexpr bool IsSet() const { return m_color.size() > 0; }
     constexpr operator bool() const { return IsSet(); }
@@ -107,7 +131,7 @@ namespace emp {
   };
 
   /// Generate a vector of colors with a range of hues, and fixed saturation and luminosity,
-  emp::vector<Color> MakeHueRange(size_t range_size,
+  inline emp::vector<Color> MakeHueRange(size_t range_size,
                                 double min_h = 0.0,
                                 double max_h = 360.0,
                                 double s        = 100,
@@ -125,7 +149,7 @@ namespace emp {
   }
 
   /// Generate a vector of color strings providing ranges of all of hue, saturation and luminosity.
-  emp::vector<Color> MakeHSLRange(size_t range_size,
+  inline emp::vector<Color> MakeHSLRange(size_t range_size,
                                 double min_h = 0.0,
                                 double max_h = 360.0,
                                 double min_s = 100.0,
