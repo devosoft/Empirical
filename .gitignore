@@ -111,6 +111,8 @@ examples/**
 
 tests/StatsConfig.cfg
 tests/web/*.js
+!tests/web/karma-rawimage.conf.js
+!tests/web/karma-reusable.conf.js
 tests/web/package.json
 tests/web/package-lock.json
 tests/web/node_modules/
