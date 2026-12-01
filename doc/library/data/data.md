@@ -37,3 +37,33 @@ for collecting data over the course of a computational experiment.
 
    api/*
 ```
+
+
+## Recoverable CSV output and bounded history
+
+`emp::DataOutput` supports `SetAppend(true)` with header verification, including
+quoted or multiline column names. An empty destination receives one header.
+`GetHeader()` and `GetColumnNames()` expose the schema. `TryOutput()`,
+`TryPrintHeaders()`, and `TryOutputLine(stream)` report failures without aborting;
+the original convenience output methods report failures through `notify::Error`.
+`SetCreateDirectories` and `SetEnabled` control destination setup and suppression.
+DataOutput owns its stream and is move-only. Configure columns before output starts.
+
+`emp::StatsTracker` adds `AddFinite(value)`, serializable state, and an online
+floating-point mean that can remain finite when the accumulated total overflows.
+Ordinary `Add` continues to accept nonfinite values; filtering is explicit.
+Existing `DataNode` range statistics remain available for composable data pipelines.
+
+`emp::TimeSeries<Sample>` stores coordinate/sample entries up to a selected capacity.
+`Record(coordinate, sample, force)` returns `expected<bool,string>`: false means
+the sample was skipped, while an error reports decreasing coordinates or stride
+overflow. Coordinates are nondecreasing unsigned ticks. Full histories retain
+every second entry and double their sampling stride. Repeated recorded coordinates
+replace their sample. Interval zero disables recording, including forced recording.
+Serialization preserves the history and future sampling schedule.
+
+`emp::PlotSVG` accepts `SVGPlotSeries` containing numeric points and optional ranges.
+Options control linear/log axes, labels, dimensions, colors, legends, and ranges.
+Nonfinite or nonpositive logarithmic samples create gaps. `emp::TreeSVG` accepts
+arbitrary string IDs and parent links, rejecting cycles, duplicate IDs, and missing
+parents. These exports require no JavaScript or browser runtime.

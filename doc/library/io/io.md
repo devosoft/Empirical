@@ -120,3 +120,29 @@ program for each language.
 
    api/*
 ```
+
+
+## Checked file snapshots and native SVG
+
+`emp/io/file_utils.hpp` provides `ReadFile`, `WriteFile`, and `AtomicWriteFile`.
+They return `std::expected` with a `FileError` (path, message, and optional system
+error code). Reads are binary-safe and default to a 64 MiB byte limit. Writes
+report open, write, flush, and close failures. Directory creation is opt-in.
+Atomic replacement uses a reserved temporary directory beside the destination;
+failed writes clean up the temporary content. Replacement requires filesystem
+rename support and does not promise power-loss durability.
+
+`emp::InputArchive` in `emp/io/InputArchive.hpp` owns named binary input snapshots.
+`Read(name, resolver)` consults the cache before the caller's filesystem resolver.
+`Insert`, `Erase`, `Clear`, `GetEntries`, and `GetTotalBytes` expose cache management.
+Limits apply per file and to aggregate content bytes, excluding map/name overhead;
+names are limited to 4,096 bytes. Serialization stores content, retaining the
+receiving archive's limits and keeping its prior entries when decoding fails.
+
+`emp::SVG` in `emp/io/SVG.hpp` builds native SVG documents with shapes, escaped
+text, paths, groups, clipping, and styles. `ToString()` returns checked XML text;
+`Save(path)` uses checked atomic replacement. Invalid coordinates, styles, XML
+characters, and UTF-8 are rejected. Unclosed groups are closed during export.
+See `emp/data/SVGPlot.hpp` for plots/trees and `emp/geometry/svg_utils.hpp` for
+square/hex grids and toroidal circle rendering. Wrapped-circle radii must fit
+inside half the smaller world dimension.
